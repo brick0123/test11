@@ -32,4 +32,5 @@ def test_redlisten_does_not_invent_body_or_daily_top(tmp_path, monkeypatch):
     p=c.from_redlisten(payload,'poker')[0]
     assert p['sort_type']==['top_week'] and p['body'] is None
     assert p['snippet']=='truncated...' and p['original_verified'] is False
+    assert p['sticky'] is None and p['promoted'] is None
     assert c.from_redlisten(payload,'GGPoker')==[]

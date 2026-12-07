@@ -115,7 +115,7 @@ class Collector:
                     continue
                 d = {'id': match.group(2), 'title': item.get('title'), 'created_utc': item.get('created_utc'), 'score': item.get('score'), 'num_comments': item.get('comments'), 'permalink': url}
                 p = post(d, sub, sort, self.at, 'redlisten_preview')
-                p.update(source_updated_at=updated, source_url=payload.get('page'), snippet=item.get('snippet'), moderation_flags_verified=False, original_verified=False)
+                p.update(source_updated_at=updated, source_url=payload.get('page'), snippet=item.get('snippet'), moderation_flags_verified=False, original_verified=False, sticky=None, promoted=None)
                 rows.append(p)
         return rows
 
@@ -221,7 +221,7 @@ class Collector:
                 await self.detail(page,p,h['attempts'])
             fresh, discussion = finalize(unique+older,self.now)
             self.posts.extend(fresh+discussion)
-            h.update(access_success=bool(rows),collection_count=len(fresh)+len(discussion),recent_24h_count=len(fresh),newest_post_at=max((p['created_at_utc'] for p in rows if p['created_at_utc']),default=None),detail_success_count=sum(p['detail_access'] for p in fresh),comment_success_count=sum(bool(p['top_comments']) for p in fresh),methods=sorted({p['source'] for p in rows}),freshness_validation='passed' if fresh else 'failed_no_verified_recent_posts')
+            h.update(access_success=any(a['success'] for a in h['attempts']),official_access_success=any(a['success'] for a in h['attempts'] if a['method'] in ('browser', 'rss', 'json', 'old')),accepted_data=bool(rows),collection_count=len(fresh)+len(discussion),recent_24h_count=len(fresh),newest_post_at=max((p['created_at_utc'] for p in rows if p['created_at_utc']),default=None),detail_success_count=sum(p['detail_access'] for p in fresh),comment_success_count=sum(bool(p['top_comments']) for p in fresh),methods=sorted({p['source'] for p in rows}),freshness_validation='passed' if fresh else 'failed_no_verified_recent_posts')
             h['success'] = bool(fresh) and all(p['title'] and p['score'] is not None and p['comment_count'] is not None for p in fresh) and h['detail_success_count']>0 and h['comment_success_count']>0 and any(p['body'] for p in fresh) and all(p['source'] != 'redlisten_preview' for p in fresh) and all(x['count'] for x in h['sorts'].values())
             h['failure_reason'] = None if h['success'] else 'Required recent post fields, detail body or comments unavailable; inspect attempts'
         except Exception as exc:
