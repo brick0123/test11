@@ -100,10 +100,29 @@ class Collector:
             out.append(post(d, sub, sort, self.at, 'rss'))
         return out
 
+    def from_redlisten(self, payload, sub):
+        if not isinstance(payload, dict) or payload.get('subreddit', '').lower() != ('r/'+sub).lower():
+            return []
+        updated = timestamp(payload.get('updated'))
+        if not recent(updated, self.now):
+            return []
+        rows = []
+        for key, sort in (('top_threads_this_week', 'top_week'), ('newest_posts', 'new')):
+            for item in payload.get(key, [])[:LIMIT]:
+                url = item.get('url') or ''
+                match = re.fullmatch(r'https://(?:www\.)?reddit\.com/r/([^/]+)/comments/([a-z0-9]+)/[^?#]*', url)
+                if not match or match.group(1).lower() != sub.lower():
+                    continue
+                d = {'id': match.group(2), 'title': item.get('title'), 'created_utc': item.get('created_utc'), 'score': item.get('score'), 'num_comments': item.get('comments'), 'permalink': url}
+                p = post(d, sub, sort, self.at, 'redlisten_preview')
+                p.update(source_updated_at=updated, source_url=payload.get('page'), snippet=item.get('snippet'), moderation_flags_verified=False, original_verified=False)
+                rows.append(p)
+        return rows
+
     async def listing(self, page, sub, sort, attempts):
         base = f'https://www.reddit.com/r/{sub}/{sort}/'
         query = '?t=day' if sort == 'top' else ''
-        paths = [('browser',base+query), ('rss',base+'.rss?limit=50'+('&t=day' if sort=='top' else '')), ('json',base+'.json?limit=50&raw_json=1'+('&t=day' if sort=='top' else '')), ('old',base.replace('www.reddit.com','old.reddit.com')+query)]
+        paths = [('browser',base+query), ('rss',base.rstrip('/')+'.rss?limit=50'+('&t=day' if sort=='top' else '')), ('json',base.rstrip('/')+'.json?limit=50&raw_json=1'+('&t=day' if sort=='top' else '')), ('old',base.replace('www.reddit.com','old.reddit.com')+query)]
         for method,url in paths:
             body, entry = await self.visit(page,url,method,attempts)
             if body is None:
@@ -170,13 +189,21 @@ class Collector:
                 for url in (f'https://www.redlisten.com/r/{sub}',f'https://redlisten.com/r/{sub}?format=json'):
                     body, entry = await self.visit(page,url,'redlisten',h['attempts'])
                     if body:
+                        prefix = f'debug/{self.counter:03d}-redlisten'
+                        Path(prefix+'.html').write_text(await page.content(), encoding='utf-8')
+                        await page.screenshot(path=prefix+'.png', full_page=False)
+                        entry['evidence'] = prefix
                         try:
-                            parsed = self.from_json(json.loads(body),sub,'unknown','redlisten')
+                            payload = json.loads(body)
+                            Path(prefix+'.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+                            parsed = self.from_redlisten(payload,sub)
                             rows.extend(parsed)
                             entry['parsed_count'] = len(parsed)
-                            entry['error'] = None if parsed else 'Unrecognized data schema; freshness unverified'
+                            entry['attempts'][-1]['data_updated_at'] = timestamp(payload.get('updated'))
+                            entry['newest_post_at'] = max((p['created_at_utc'] for p in parsed if p['created_at_utc']), default=None)
+                            entry['error'] = None if parsed else 'No recognized preview posts with source updated within 24 hours'
                         except (ValueError, TypeError):
-                            entry['error'] = 'Not a recognized JSON listing; freshness unverified'
+                            entry['error'] = 'HTML preview only; structured JSON checked separately'
             token = os.getenv('REDDIT_ACCESS_TOKEN')
             h['authenticated_api'] = {'available':bool(token),'reason': 'Secret supplied' if token else 'REDDIT_ACCESS_TOKEN missing; Reddit API approval and OAuth credentials required'}
             if not rows and token:
@@ -195,7 +222,7 @@ class Collector:
             fresh, discussion = finalize(unique+older,self.now)
             self.posts.extend(fresh+discussion)
             h.update(access_success=bool(rows),collection_count=len(fresh)+len(discussion),recent_24h_count=len(fresh),newest_post_at=max((p['created_at_utc'] for p in rows if p['created_at_utc']),default=None),detail_success_count=sum(p['detail_access'] for p in fresh),comment_success_count=sum(bool(p['top_comments']) for p in fresh),methods=sorted({p['source'] for p in rows}),freshness_validation='passed' if fresh else 'failed_no_verified_recent_posts')
-            h['success'] = bool(fresh) and all(p['title'] and p['score'] is not None and p['comment_count'] is not None for p in fresh) and h['detail_success_count']>0 and h['comment_success_count']>0 and any(p['body'] for p in fresh)
+            h['success'] = bool(fresh) and all(p['title'] and p['score'] is not None and p['comment_count'] is not None for p in fresh) and h['detail_success_count']>0 and h['comment_success_count']>0 and any(p['body'] for p in fresh) and all(p['source'] != 'redlisten_preview' for p in fresh) and all(x['count'] for x in h['sorts'].values())
             h['failure_reason'] = None if h['success'] else 'Required recent post fields, detail body or comments unavailable; inspect attempts'
         except Exception as exc:
             h['success'] = False

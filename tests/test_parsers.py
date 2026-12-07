@@ -13,3 +13,23 @@ def test_rss_published_not_updated(tmp_path, monkeypatch):
     p=Collector().from_rss(xml,'poker','hot')[0]
     assert p['created_at_utc'].startswith('2020-01-01')
     assert p['score'] is None and p['body'] is None
+
+def test_redlisten_source_and_post_freshness_separate(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    c=Collector()
+    payload={'subreddit':'r/poker','updated':c.at,'newest_posts':[{'title':'x','created_utc':c.now.timestamp()-172800,'url':'https://www.reddit.com/r/poker/comments/abc/test/','score':3,'comments':2}]}
+    rows=c.from_redlisten(payload,'poker')
+    assert len(rows)==1 and rows[0]['body'] is None
+    from src.validator import finalize
+    assert finalize(rows,c.now)==([],[])
+    payload['updated']='2020-01-01T00:00:00Z'
+    assert c.from_redlisten(payload,'poker')==[]
+
+def test_redlisten_does_not_invent_body_or_daily_top(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    c=Collector()
+    payload={'subreddit':'r/poker','updated':c.at,'top_threads_this_week':[{'title':'x','created_utc':c.now.timestamp(),'snippet':'truncated...', 'url':'https://www.reddit.com/r/poker/comments/abc/test/'}]}
+    p=c.from_redlisten(payload,'poker')[0]
+    assert p['sort_type']==['top_week'] and p['body'] is None
+    assert p['snippet']=='truncated...' and p['original_verified'] is False
+    assert c.from_redlisten(payload,'GGPoker')==[]
