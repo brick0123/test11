@@ -17,7 +17,7 @@ LOG = logging.getLogger(__name__)
 DOM = r"""() => Array.from(document.querySelectorAll('shreddit-post, div.thing.link')).slice(0,50).map(e => {
 const a=n=>e.getAttribute(n); const q=s=>e.querySelector(s); const text=s=>q(s)?.textContent?.trim()||null;
 const number=v=>v!==null && /^-?\d+$/.test(v)?Number(v):null;
-return {id:(a('id')||a('data-fullname')||'').replace(/^t3_/,''),title:a('post-title')||text('a.title'),author:a('author')||a('data-author'),created_utc:a('created-timestamp')||q('time')?.getAttribute('datetime'),score:number(a('score')||a('data-score')),num_comments:number(a('comment-count')||a('data-comments-count')),permalink:a('permalink')||a('data-permalink'),link_flair_text:text('[slot="post-flair"],.linkflairlabel'),selftext:text('[slot="text-body"],.usertext-body'),stickied:a('stickied')==='true'||e.classList.contains('stickied'),promoted:a('promoted')==='true'||e.classList.contains('promoted'),media_urls:Array.from(e.querySelectorAll('img[src],video[src],source[src]')).map(m=>m.src).filter(u=>/^https?:/.test(u))};})"""
+return {id:(a('id')||a('data-fullname')||'').replace(/^t3_/,''),title:a('post-title')||text('a.title'),author:a('author')||a('data-author'),created_utc:a('created-timestamp')||q('time')?.getAttribute('datetime'),score:number(a('score')||a('data-score')),num_comments:number(a('comment-count')||a('data-comments-count')),permalink:a('permalink')||a('data-permalink'),link_flair_text:text('[slot="post-flair"],.linkflairlabel'),selftext:text('[slot="text-body"],.usertext-body'),stickied:a('stickied')==='true'||e.classList.contains('stickied'),promoted:a('promoted')==='true'||e.classList.contains('promoted'),media_urls:[a('content-href'),...Array.from(e.querySelectorAll('video[src],source[src]')).map(m=>m.src)].filter(u=>u&&/^https?:/.test(u)&&(/\.(jpg|jpeg|png|gif|webp|mp4)(\?|$)/i.test(u)||u.includes('v.redd.it/')))};})"""
 
 class Collector:
     def __init__(self):
@@ -136,6 +136,11 @@ class Collector:
                 entry['error'] = 'No recognized post records'
             except Exception as exc:
                 entry['error'] = f'Parse error: {exc}'
+            entry['success'] = False
+            prefix = f'debug/{self.counter:03d}-{method}-parse'
+            Path(prefix+'.html').write_text(await page.content(), encoding='utf-8')
+            await page.screenshot(path=prefix+'.png', full_page=False)
+            entry['evidence'] = prefix
         return []
 
     async def detail(self, page, p, attempts):
@@ -150,6 +155,7 @@ class Collector:
         for c in comments:
             c['created_at_utc'] = timestamp(c['created_at_utc'])
         p['top_comments'] = sorted(comments,key=lambda c:c['score'] or 0,reverse=True)[:5] or None
+        p['comments_order'] = 'highest_score_among_loaded' if comments else None
 
     async def community(self, page, sub):
         h = {'attempts': [], 'access_success': False, 'collection_count':0, 'recent_24h_count':0, 'detail_success_count':0, 'comment_success_count':0}
@@ -157,7 +163,9 @@ class Collector:
         rows = []
         try:
             for sort in SORTS:
-                rows.extend(await self.listing(page,sub,sort,h['attempts']))
+                listed = await self.listing(page,sub,sort,h['attempts'])
+                h.setdefault('sorts', {})[sort] = {'count': len(listed), 'recent_24h_count': sum(recent(p['created_at_utc'], self.now) for p in listed)}
+                rows.extend(listed)
             if not rows:
                 for url in (f'https://www.redlisten.com/r/{sub}',f'https://redlisten.com/r/{sub}?format=json'):
                     body, entry = await self.visit(page,url,'redlisten',h['attempts'])
@@ -200,6 +208,7 @@ class Collector:
             async with async_playwright() as pw:
                 browser = await pw.chromium.launch(headless=True)
                 self.health['chromium_started'] = True
+                self.health['chromium_version'] = browser.version
                 context = await browser.new_context()
                 page = await context.new_page()
                 for sub in SUBREDDITS:

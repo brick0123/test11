@@ -20,3 +20,5 @@ Actions → Reddit poker collector → Run workflow. 매일 UTC 23:50(KST 다음
 
 ## ChatGPT 전달
 결과 공개는 기본적으로 하지 않습니다. Artifact 다운로드는 GitHub 인증이 필요합니다. GitHub API로 최신 실행의 artifact를 찾아 ZIP을 내려받고 health와 collected_at을 검증해야 합니다. 인증 없는 ChatGPT 예약 작업은 Artifact를 직접 읽을 수 없습니다. Raw/Pages 게시에는 사용자 동의가 필요하며 현재 비활성입니다. GitHub Actions 성공과 ChatGPT 최신 JSON 접근 성공은 별도로 검증해야 합니다. 로컬 Codex 예약은 컴퓨터가 꺼져도 동작하는 클라우드 자동화의 대체가 아닙니다.
+
+인증된 클라이언트에서는 `python scripts/fetch_latest.py --output /path/to/new-directory`로 최신 실행 Artifact를 내려받고 2시간 이내·파일 간 시각 일치·수집 성공을 검사할 수 있습니다. 실패 실행을 건너뛰어 과거 성공 데이터로 브리핑하지 않습니다. `BRIEFING_PROMPT.txt`는 클라우드 ChatGPT 작업에 전달할 프롬프트이며, 예약 등록 및 실제 ChatGPT 접근 검증은 별도입니다.
